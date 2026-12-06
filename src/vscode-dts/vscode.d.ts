@@ -17039,6 +17039,107 @@ declare module 'vscode' {
 	}
 
 	/**
+	 * Namespace for the Agent workspace (`--agent-workspace`): live events of the terminals
+	 * the Agent created in the right-hand tool area. Actions (open / close files, create /
+	 * send / close terminals, layout control, tab switching) are commands of the
+	 * `agentWorkspace.*` family, invoked via `vscode.commands.executeCommand` (see the
+	 * `AgentWorkspace*Args` types below).
+	 */
+	export namespace agentWorkspace {
+		/**
+		 * An output chunk of an agent terminal. `terminalId` is the id returned by the
+		 * `agentWorkspace.createTerminal` command (or the instance id of a split pane).
+		 */
+		export interface TerminalOutputEvent {
+			/** Id of the terminal that produced the output. */
+			readonly terminalId: number;
+			/** Output chunk (may contain ANSI escape sequences and partial lines). */
+			readonly data: string;
+		}
+
+		/**
+		 * Fired when an agent terminal's process exits.
+		 */
+		export interface TerminalExitEvent {
+			/** Id of the terminal that exited. */
+			readonly terminalId: number;
+			/** Process exit code, if known. */
+			readonly exitCode: number | undefined;
+		}
+
+		/**
+		 * Live output of agent terminals. Chunks are batched (16ms / 4KB) with
+		 * backpressure; a slow listener receives a truncation marker instead of
+		 * unbounded buffering.
+		 */
+		/**
+		 * @param listener Function to invoke when output is produced.
+		 * @param thisArgs The `this` context used when invoking the event handler.
+		 * @param disposables An array to which a {@link Disposable} will be added.
+		 * @returns A {@link Disposable} that stops the event from being listened to.
+		 */
+		export function onTerminalOutput(listener: (e: TerminalOutputEvent) => any, thisArgs?: any, disposables?: Disposable[]): Disposable;
+
+		/**
+		 * Fired when an agent terminal exits.
+		 */
+		/**
+		 * @param listener Function to invoke when a terminal exits.
+		 * @param thisArgs The `this` context used when invoking the event handler.
+		 * @param disposables An array to which a {@link Disposable} will be added.
+		 * @returns A {@link Disposable} that stops the event from being listened to.
+		 */
+		export function onTerminalExit(listener: (e: TerminalExitEvent) => any, thisArgs?: any, disposables?: Disposable[]): Disposable;
+	}
+
+	/**
+	 * Layout modes of the agent workspace (argument of the `agentWorkspace.setLayout` command):
+	 * `normal` (Agent | tools), `rightHidden` (tools hidden), `rightMaximized` (tools fill the window).
+	 */
+	export type AgentWorkspaceLayoutMode = 'normal' | 'rightHidden' | 'rightMaximized';
+
+	/**
+	 * Primary tabs of the agent workspace tool area (argument of the `agentWorkspace.switchTab` command).
+	 */
+	export type AgentWorkspaceTab = 'editor' | 'terminal';
+
+	/** Arguments of the `agentWorkspace.setLayout` command. `widthRatio` (0..1) applies to `normal` only. */
+	export interface AgentWorkspaceSetLayoutArgs {
+		/** Target layout mode. */
+		readonly mode: AgentWorkspaceLayoutMode;
+		/** Tool area width as a ratio of the window width (0..1), only used by `normal`. */
+		readonly widthRatio?: number;
+	}
+
+	/** Arguments of the `agentWorkspace.openFile` / `agentWorkspace.closeFile` commands. */
+	export interface AgentWorkspaceFileArgs {
+		/** String URI of the file to open or close. */
+		readonly resource: string;
+		/** Editor options for `openFile` (preview, selection, ...). */
+		readonly options?: TextDocumentShowOptions;
+	}
+
+	/** Arguments of the `agentWorkspace.createTerminal` command; returns the terminal id. */
+	export interface AgentWorkspaceCreateTerminalArgs {
+		/** Working directory of the new terminal. */
+		readonly cwd?: string;
+		/** Name of the new terminal (group title). */
+		readonly name?: string;
+		/** Split the active terminal group instead of creating a new one. */
+		readonly split?: boolean;
+	}
+
+	/** Arguments of the `agentWorkspace.sendTerminalText` command. */
+	export interface AgentWorkspaceSendTerminalTextArgs {
+		/** Id returned by `agentWorkspace.createTerminal`. */
+		readonly terminalId: number;
+		/** Text to send to the terminal (as if typed). */
+		readonly text: string;
+		/** Whether to execute the text (appends `\r`). */
+		readonly shouldExecute?: boolean;
+	}
+
+	/**
 	 * Namespace for testing functionality. Tests are published by registering
 	 * {@link TestController} instances, then adding {@link TestItem TestItems}.
 	 * Controllers may also describe how to run tests by creating one or more

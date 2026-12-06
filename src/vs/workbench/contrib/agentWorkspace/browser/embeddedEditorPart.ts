@@ -14,14 +14,20 @@ import { IHostService } from 'vs/workbench/services/host/browser/host';
 import { IContextKeyService } from 'vs/platform/contextkey/common/contextkey';
 
 /**
- * An `EditorPart` that can be mounted into an arbitrary page container.
- * Modeled after `AuxiliaryEditorPartImpl`, but without any auxiliary window
- * dependencies: the caller creates the container DOM and drives `layout()`
- * (e.g. through a `ResizeObserver`). No UI state is persisted.
+ * A complete `EditorPart` that is mounted into the agent workspace tool area
+ * instead of the workbench grid. Modeled after `AuxiliaryEditorPartImpl` but
+ * without auxiliary window dependencies: the `ToolAreaPart` creates the container
+ * and drives `layout()` through a `ResizeObserver`.
+ *
+ * Tabs (switch / close / drag-sort / dirty marker / close confirmation), split
+ * groups, cross-group tab drag and all editor keybindings come with `EditorPart`
+ * for free. UI state is not persisted (per requirements: opened files are not
+ * restored across restarts). Patch B in `EditorParts.registerPart` compensates the
+ * create → register order; patch A/D route global commands and `openEditor` here.
  */
 export class EmbeddedEditorPart extends EditorPart {
 
-	private static COUNTER = 1;
+	static readonly ID = 'workbench.parts.agentEmbeddedEditor';
 
 	constructor(
 		editorPartsView: IEditorPartsView,
@@ -33,9 +39,8 @@ export class EmbeddedEditorPart extends EditorPart {
 		@IHostService hostService: IHostService,
 		@IContextKeyService contextKeyService: IContextKeyService
 	) {
-		const id = `workbench.parts.agentEmbeddedEditor.${EmbeddedEditorPart.COUNTER++}`;
 		super(
-			editorPartsView, id, 'Embedded', /* isAuxiliary */ true,
+			editorPartsView, EmbeddedEditorPart.ID, 'AgentToolArea', /* isAuxiliary */ true,
 			instantiationService, themeService, configurationService,
 			storageService, layoutService, hostService, contextKeyService
 		);

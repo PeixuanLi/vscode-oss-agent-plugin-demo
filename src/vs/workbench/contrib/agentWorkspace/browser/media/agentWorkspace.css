@@ -1,0 +1,364 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* All rules are scoped to the tool area part (`.part.toolarea`); the native workbench
+ * parts are untouched. Specificity lesson from the POC: a generic high-specificity rule
+ * on a parent must not override `display` of a child that needs its own layout. */
+
+/* --- Part frame: tab bar (title area) + content --- */
+
+.monaco-workbench .part.toolarea {
+	background-color: var(--vscode-editorPane-background);
+	border-left: 1px solid var(--vscode-sideBar-border, var(--vscode-contrastBorder, transparent));
+}
+
+.monaco-workbench .part.toolarea > .title.agent-toolarea-tabbar {
+	display: flex;
+	align-items: stretch;
+	height: 35px;
+	padding: 0 0 0 0;
+	box-sizing: border-box;
+	background-color: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-panel-background));
+	border-bottom: 1px solid var(--vscode-editorGroupHeader-tabsBorder, var(--vscode-panel-border, transparent));
+	overflow: hidden;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-tab {
+	display: flex;
+	align-items: center;
+	padding: 0 12px;
+	font-size: 13px;
+	text-transform: uppercase;
+	color: var(--vscode-tab-inactiveForeground, var(--vscode-foreground));
+	border-right: 1px solid var(--vscode-editorGroupHeader-tabsBorder, var(--vscode-panel-border, transparent));
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	white-space: nowrap;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-tab:hover {
+	background-color: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-toolbar-hoverBackground));
+	color: var(--vscode-tab-unfocusedActiveForeground, var(--vscode-foreground));
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-tab.active {
+	color: var(--vscode-tab-activeForeground, var(--vscode-foreground));
+	background-color: var(--vscode-editorPane-background);
+	border-bottom: 1px solid var(--vscode-editorPane-background);
+	margin-bottom: -1px;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-tab .codicon {
+	margin-right: 5px;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-tabbar-spacer {
+	flex: 1 1 auto;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-icon {
+	display: flex;
+	align-items: center;
+	padding: 0 10px;
+	color: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-icon-foreground));
+	cursor: pointer;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-icon:hover,
+.monaco-workbench .part.toolarea .agent-toolarea-icon:focus {
+	background-color: var(--vscode-toolbar-hoverBackground);
+	outline: 0;
+}
+
+/* Content: the two holders fill the remaining height; the inactive one is hidden
+ * with `display: none` (content stays alive, see POC "hidden keeps content alive"). */
+.monaco-workbench .part.toolarea > .content.agent-toolarea-content {
+	position: relative;
+	overflow: hidden;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-holder {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	display: none;
+	overflow: hidden;
+}
+
+.monaco-workbench .part.toolarea .agent-toolarea-holder.active {
+	display: block;
+}
+
+/* The embedded EditorPart replica: the `.part.editor` container is a block that fills
+ * the holder (same structure as auxiliary windows). */
+.monaco-workbench .part.toolarea .agent-toolarea-holder.editor > .part.editor {
+	width: 100%;
+}
+
+/* --- Terminal area --- */
+
+.monaco-workbench .part.toolarea .agent-workspace-terminal {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	width: 100%;
+	position: relative;
+	overflow: hidden;
+	font-variant-ligatures: none;
+	background-color: var(--vscode-terminal-background, var(--vscode-panel-background));
+}
+
+/* Bar: [▼ label] [actions] */
+.monaco-workbench .part.toolarea .agent-terminal-bar {
+	flex: 0 0 auto;
+	height: 32px;
+	display: flex;
+	align-items: center;
+	padding: 0 4px 0 8px;
+	box-sizing: border-box;
+	background-color: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-panel-background));
+	border-bottom: 1px solid var(--vscode-panel-border, transparent);
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-dropdown {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	height: 24px;
+	padding: 0 6px;
+	border-radius: 3px;
+	cursor: pointer;
+	color: var(--vscode-foreground);
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-dropdown:hover {
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-dropdown-label {
+	margin-left: 4px;
+	font-size: 12px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 320px;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-actions {
+	margin-left: auto;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-actions .action-label {
+	display: block;
+	padding: 2px;
+	font-size: 16px;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-actions .action-item {
+	margin-right: 2px;
+}
+
+.monaco-workbench .part.toolarea .agent-workspace-terminal.no-terminals .agent-terminal-dropdown-label {
+	opacity: 0.7;
+	font-style: italic;
+}
+
+.monaco-workbench .part.toolarea .agent-workspace-terminal.no-terminals .agent-terminal-pages::after {
+	content: attr(data-empty-text);
+	position: absolute;
+	top: 50%;
+	left: 0;
+	right: 0;
+	transform: translateY(-50%);
+	text-align: center;
+	color: var(--vscode-descriptionForeground);
+	font-size: 13px;
+	pointer-events: none;
+}
+
+/* Pages: one per terminal group, only the active one is displayed */
+.monaco-workbench .part.toolarea .agent-terminal-pages {
+	flex: 1 1 auto;
+	position: relative;
+	overflow: hidden;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page {
+	position: absolute;
+	inset: 0;
+}
+
+/* Replica of the native rules scoped to `.pane-body.integrated-terminal` /
+ * `.terminal-editor` (terminal.css): they do not apply inside the tool area, so the
+ * structural, sizing, z-index and border rules are mirrored here. */
+.monaco-workbench .part.toolarea .agent-terminal-pages {
+	display: flex;
+	flex-direction: column;
+	align-content: flex-start;
+	align-items: baseline;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page,
+.monaco-workbench .part.toolarea .terminal-group,
+.monaco-workbench .part.toolarea .terminal-split-pane,
+.monaco-workbench .part.toolarea .terminal-outer-container {
+	height: 100%;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-wrapper {
+	display: block;
+	height: 100%;
+	box-sizing: border-box;
+	background-color: var(--vscode-terminal-background, var(--vscode-editorPane-background));
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-wrapper > div {
+	height: 100%;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm {
+	/* Bottom align the terminal within the split pane */
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	right: 0;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm:focus {
+	outline: none;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm .xterm-helpers {
+	position: absolute;
+	top: 0;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-wrapper.fixed-dims .xterm {
+	position: static;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-wrapper.fixed-dims {
+	position: relative;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm-viewport {
+	z-index: 30;
+	box-sizing: border-box;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-wrapper:not(.fixed-dims) .xterm-viewport {
+	/* Override xterm.js' width so the viewport fills the pane and the scrollbar sits on the right edge */
+	width: auto !important;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm-decoration-overview-ruler {
+	z-index: 31; /* Must be higher than .xterm-viewport */
+	pointer-events: none;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm-screen {
+	z-index: 31;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm a:not(.xterm-invalid-link) {
+	/* To support message box sizing */
+	position: relative;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm .xterm-helper-textarea:focus {
+	/* Override the general vscode style applying `opacity:1!important` to textareas */
+	opacity: 0 !important;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .xterm textarea:focus {
+	opacity: 0 !important;
+	outline: 0 !important;
+}
+
+/* Split panes: borders between the instances of a group */
+.monaco-workbench .part.toolarea .agent-terminal-page .split-view-view {
+	box-sizing: border-box;
+	overflow: hidden;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-group .monaco-split-view2.horizontal .split-view-view:not(:first-child) {
+	border-left-width: 1px;
+	border-left-style: solid;
+	border-left-color: var(--vscode-terminal-border);
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-group .monaco-split-view2.vertical .split-view-view:not(:first-child) {
+	border-top-width: 1px;
+	border-top-style: solid;
+	border-top-color: var(--vscode-terminal-border);
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-group .monaco-split-view2.horizontal .split-view-view:first-child .xterm {
+	padding-left: 20px !important;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-group .monaco-split-view2.horizontal .split-view-view:last-child .xterm {
+	padding-right: 20px;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .monaco-split-view2.vertical .split-view-view:not(:last-child) .xterm {
+	/* When vertical and NOT the bottom terminal, align to the top so output does not jump */
+	top: 0;
+	bottom: auto;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-drop-overlay {
+	display: block;
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	pointer-events: none;
+	opacity: 0;
+	z-index: 34;
+	background-color: var(--vscode-terminal-dropBackground, var(--vscode-editorGroup-dropBackground));
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .terminal-overflow-guard {
+	overflow: hidden;
+	position: relative;
+	height: 100%;
+}
+
+.monaco-workbench .part.toolarea .agent-terminal-page .integrated-terminal .hoverHighlight {
+	background-color: var(--vscode-terminal-hoverHighlightBackground);
+}
+
+/* High contrast focus borders (mirrors terminal.css) */
+.monaco-workbench.hc-black .part.toolarea .agent-terminal-page .xterm.focus::before,
+.monaco-workbench.hc-black .part.toolarea .agent-terminal-page .xterm:focus::before,
+.monaco-workbench.hc-light .part.toolarea .agent-terminal-page .xterm.focus::before,
+.monaco-workbench.hc-light .part.toolarea .agent-terminal-page .xterm:focus::before {
+	display: block;
+	content: "";
+	border: 1px solid var(--vscode-contrastActiveBorder);
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 32;
+	pointer-events: none;
+}
+
+/* Agent workbench-level niceties */
+.monaco-workbench .part.toolarea .agent-toolarea-tab:focus-visible,
+.monaco-workbench .part.toolarea .agent-terminal-dropdown:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}

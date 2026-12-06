@@ -7,6 +7,7 @@ import { localize } from 'vs/nls';
 import { EditorGroupLayout, GroupDirection, GroupLocation, GroupOrientation, GroupsArrangement, GroupsOrder, IAuxiliaryEditorPart, IAuxiliaryEditorPartCreateEvent, IEditorDropTargetDelegate, IEditorGroupsService, IEditorSideGroup, IFindGroupScope, IMergeGroupOptions } from 'vs/workbench/services/editor/common/editorGroupsService';
 import { Emitter } from 'vs/base/common/event';
 import { getActiveDocument } from 'vs/base/browser/dom';
+import { mainWindow } from 'vs/base/browser/window';
 import { DisposableStore, IDisposable, toDisposable } from 'vs/base/common/lifecycle';
 import { GroupIdentifier } from 'vs/workbench/common/editor';
 import { EditorPart, MainEditorPart } from 'vs/workbench/browser/parts/editor/editorPart';
@@ -195,18 +196,39 @@ export class EditorParts extends MultiWindowParts<EditorPart> implements IEditor
 
 	//#region Editor Groups Service
 
+	private agentPart: EditorPart | undefined;
+
+	/**
+	 * Registers the editor part embedded into the agent workspace tool area
+	 * (`--agent-workspace`). The main part of the main window is hidden there,
+	 * so `activePart` falls back to this part when no editor part contains the
+	 * focus (focus in the Agent side bar or in a terminal): quick open, search
+	 * results and other `openEditor` callers without an explicit group then land
+	 * in the visible right-hand editor instead of the hidden main area.
+	 */
+	registerAgentPart(part: EditorPart): void {
+		this.agentPart = part;
+	}
+
 	override get activePart(): EditorPart {
 		// Parts embedded into the same document cannot be resolved by document,
 		// so prefer the part that currently contains the focused element.
 		// This makes global commands (e.g. Ctrl+S) target the embedded part
 		// while it has focus.
-		const activeElement = getActiveDocument().activeElement;
+		const activeDocument = getActiveDocument();
+		const activeElement = activeDocument.activeElement;
 		if (activeElement) {
 			for (const part of this.parts) {
 				if (part.element?.contains(activeElement)) {
 					return part;
 				}
 			}
+		}
+
+		// Agent workspace: route to the embedded part for the main window only
+		// (the document check keeps auxiliary window resolution unchanged).
+		if (this.agentPart && activeDocument === mainWindow.document) {
+			return this.agentPart;
 		}
 
 		return super.activePart; // fallback: resolve by document (auxiliary windows)

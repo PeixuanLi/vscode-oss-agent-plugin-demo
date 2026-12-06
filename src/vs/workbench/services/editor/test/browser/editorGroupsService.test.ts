@@ -18,6 +18,9 @@ import { SideBySideEditorInput } from 'vs/workbench/common/editor/sideBySideEdit
 import { IGroupModelChangeEvent, IGroupEditorMoveEvent, IGroupEditorOpenEvent } from 'vs/workbench/common/editor/editorGroupModel';
 import { TestInstantiationService } from 'vs/platform/instantiation/test/common/instantiationServiceMock';
 import { ensureNoDisposablesAreLeakedInTestSuite } from 'vs/base/test/common/utils';
+import { mainWindow } from 'vs/base/browser/window';
+import { EditorParts } from 'vs/workbench/browser/parts/editor/editorParts';
+import { MainEditorPart } from 'vs/workbench/browser/parts/editor/editorPart';
 
 suite('EditorGroupsService', () => {
 
@@ -1806,6 +1809,118 @@ suite('EditorGroupsService', () => {
 
 		assert.deepStrictEqual(maximizedValue, false);
 		maxiizeGroupEventDisposable.dispose();
+	});
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+});
+
+suite('EditorParts agent workspace patches (A: focus-aware activePart, B: registerPart replays onDidAddGroup, D: agent part fallback)', () => {
+
+	const disposables = new DisposableStore();
+	let instantiationService: ITestInstantiationService | undefined;
+
+	teardown(async () => {
+		if (instantiationService) {
+			await workbenchTeardown(instantiationService);
+			instantiationService = undefined;
+		}
+		disposables.clear();
+	});
+
+	/**
+	 * Real `EditorParts` service with a `TestEditorPart` as main part plus a
+	 * second part that stands in for the tool area's embedded editor part.
+	 */
+	async function createParts(): Promise<{ service: EditorParts; mainPart: MainEditorPart; embeddedPart: MainEditorPart }> {
+		instantiationService = workbenchInstantiationService({ contextKeyService: instantiationService => instantiationService.createInstance(MockScopableContextKeyService) }, disposables);
+
+		class TestEditorParts extends EditorParts {
+			testMainPart!: TestEditorPart;
+			protected override createMainEditorPart(): MainEditorPart {
+				this.testMainPart = instantiationService!.createInstance(TestEditorPart, this);
+				return this.testMainPart;
+			}
+		}
+
+		const service = disposables.add(instantiationService.createInstance(TestEditorParts));
+		const mainPart = service.testMainPart;
+		mainPart.create(document.createElement('div'));
+		mainPart.layout(400, 300, 0, 0);
+		await mainPart.whenReady;
+
+		const embeddedPart = instantiationService.createInstance(TestEditorPart, service);
+		disposables.add(embeddedPart);
+		const embeddedContainer = mainWindow.document.createElement('div');
+		mainWindow.document.body.appendChild(embeddedContainer);
+		disposables.add({ dispose: () => embeddedContainer.remove() });
+		embeddedPart.create(embeddedContainer);
+		embeddedPart.layout(400, 300, 0, 0);
+		await embeddedPart.whenReady;
+
+		return { service, mainPart, embeddedPart };
+	}
+
+	test('patch B: registerPart replays onDidAddGroup for an already created + ready part', async () => {
+		const { service, embeddedPart } = await createParts();
+
+		let added = 0;
+		const listener = service.onDidAddGroup(group => {
+			added++;
+			assert.strictEqual(group, embeddedPart.activeGroup);
+		});
+		disposables.add(listener);
+
+		// `mainPart` is registered in the constructor; the initial group of the
+		// embedded part was created without going through the service events.
+		const before = added;
+		disposables.add(service.registerPart(embeddedPart));
+
+		assert.strictEqual(added, before + 1, 'registerPart must announce the already-created group exactly once');
+		assert.ok(service.parts.includes(embeddedPart), 'embedded part joins the parts list');
+		assert.strictEqual(service.getPart(embeddedPart.activeGroup), embeddedPart, 'groups of the embedded part resolve to it');
+	});
+
+	test('patch A: activePart prefers the part that contains the focused element', async () => {
+		const { service, embeddedPart } = await createParts();
+		disposables.add(service.registerPart(embeddedPart));
+
+		// Focus an element inside the embedded part's DOM
+		const focusable = document.createElement('input');
+		embeddedPart.element.appendChild(focusable);
+		disposables.add({ dispose: () => focusable.remove() });
+		focusable.focus();
+
+		assert.strictEqual(service.activePart, embeddedPart, 'focused part wins over the main part of the same document');
+		assert.strictEqual(service.activeGroup, embeddedPart.activeGroup);
+	});
+
+	test('patch D: activePart falls back to the registered agent part when no editor part has focus', async () => {
+		const { service, mainPart, embeddedPart } = await createParts();
+		disposables.add(service.registerPart(embeddedPart));
+
+		// Nothing registered yet: same-document fallback is the main part
+		if (mainWindow.document.activeElement instanceof HTMLElement) {
+			mainWindow.document.activeElement.blur();
+		}
+		assert.strictEqual(service.activePart, mainPart);
+
+		service.registerAgentPart(embeddedPart);
+
+		// Focus outside of every editor part (e.g. the Agent side bar / a terminal)
+		const outside = mainWindow.document.createElement('input');
+		mainWindow.document.body.appendChild(outside);
+		disposables.add({ dispose: () => outside.remove() });
+		outside.focus();
+
+		assert.strictEqual(service.activePart, embeddedPart, 'agent part is the fallback for the main window');
+		assert.strictEqual(service.activeGroup, embeddedPart.activeGroup, 'openEditor without a group lands in the tool area editor');
+
+		// Focus inside the main part still wins (patch A)
+		const insideMain = document.createElement('input');
+		mainPart.element.appendChild(insideMain);
+		disposables.add({ dispose: () => insideMain.remove() });
+		insideMain.focus();
+		assert.strictEqual(service.activePart, mainPart);
 	});
 
 	ensureNoDisposablesAreLeakedInTestSuite();

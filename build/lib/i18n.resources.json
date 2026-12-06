@@ -31,7 +31,7 @@
 			"project": "vscode-workbench"
 		},
 		{
-			"name": "vs/workbench/contrib/agentPoC",
+			"name": "vs/workbench/contrib/agentWorkspace",
 			"project": "vscode-workbench"
 		},
 		{

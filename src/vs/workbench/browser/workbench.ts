@@ -351,7 +351,10 @@ export class Workbench extends Layout {
 			{ id: Parts.EDITOR_PART, role: 'main', classes: ['editor'], options: { restorePreviousState: this.willRestoreEditors() } },
 			{ id: Parts.PANEL_PART, role: 'none', classes: ['panel', 'basepanel', positionToString(this.getPanelPosition())] },
 			{ id: Parts.AUXILIARYBAR_PART, role: 'none', classes: ['auxiliarybar', 'basepanel', this.getSideBarPosition() === Position.LEFT ? 'right' : 'left'] },
-			{ id: Parts.STATUSBAR_PART, role: 'status', classes: ['statusbar'] }
+			{ id: Parts.STATUSBAR_PART, role: 'status', classes: ['statusbar'] },
+			// Agent workspace: the tool area part is registered by the agentWorkspace
+			// contribution (Starting phase) and only exists with `--agent-workspace`.
+			...(this.isAgentWorkspace ? [{ id: Parts.TOOLAREA_PART, role: 'none' as const, classes: ['toolarea'] }] : [])
 		]) {
 			const partContainer = this.createPart(id, role, classes);
 

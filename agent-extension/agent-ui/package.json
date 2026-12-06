@@ -1,0 +1,76 @@
+{
+	"name": "agent-ui",
+	"displayName": "Agent UI (Agent workspace sample)",
+	"description": "Sample Agent extension for the Agent workspace: contributes the left-column Agent webview view, implements `agentWorkspace.openNormalVSCode`, and drives the smoke test through the `agentWorkspace.*` command family and `vscode.agentWorkspace` events.",
+	"version": "0.1.0",
+	"publisher": "agent-workspace",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.85.0"
+	},
+	"categories": [
+		"Other"
+	],
+	"main": "./extension.js",
+	"activationEvents": [
+		"onStartupFinished",
+		"onView:agentWorkspace-agentView"
+	],
+	"contributes": {
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "agentWorkspace-agentViewContainer",
+					"title": "Agent",
+					"icon": "media/agent.svg"
+				}
+			]
+		},
+		"views": {
+			"agentWorkspace-agentViewContainer": [
+				{
+					"id": "agentWorkspace-agentView",
+					"type": "webview",
+					"name": "Agent",
+					"icon": "media/agent.svg"
+				}
+			]
+		},
+		"commands": [
+			{
+				"command": "agentWorkspace.openNormalVSCode",
+				"title": "Open Normal VS Code",
+				"icon": "$(multiple-windows)"
+			},
+			{
+				"command": "agentWorkspace.agentUi.sendMessage",
+				"title": "Agent UI: Send message (demo)"
+			},
+			{
+				"command": "agentWorkspace.smoke.run",
+				"title": "Agent Workspace: Run smoke checks"
+			}
+		],
+		"menus": {
+			"view/title": [
+				{
+					"command": "agentWorkspace.openNormalVSCode",
+					"when": "view == agentWorkspace-agentView",
+					"group": "navigation"
+				}
+			]
+		},
+		"configuration": {
+			"title": "Agent UI",
+			"properties": {
+				"agentUi.demo": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show the demo buttons in the Agent view."
+				}
+			}
+		}
+	},
+	"scripts": {},
+	"devDependencies": {}
+}

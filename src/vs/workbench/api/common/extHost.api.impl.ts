@@ -32,6 +32,7 @@ import { ExtHostChatAgents2 } from 'vs/workbench/api/common/extHostChatAgents2';
 import { ExtHostChatProvider } from 'vs/workbench/api/common/extHostChatProvider';
 import { ExtHostChatVariables } from 'vs/workbench/api/common/extHostChatVariables';
 import { ExtHostClipboard } from 'vs/workbench/api/common/extHostClipboard';
+import { ExtHostAgentWorkspace } from 'vs/workbench/api/common/extHostAgentWorkspace';
 import { ExtHostEditorInsets } from 'vs/workbench/api/common/extHostCodeInsets';
 import { IExtHostCommands } from 'vs/workbench/api/common/extHostCommands';
 import { createExtHostComments } from 'vs/workbench/api/common/extHostComments';
@@ -216,6 +217,9 @@ export function createApiFactoryAndRegisterActors(accessor: ServicesAccessor): I
 	const extHostIssueReporter = rpcProtocol.set(ExtHostContext.ExtHostIssueReporter, new ExtHostIssueReporter(rpcProtocol));
 	const extHostStatusBar = rpcProtocol.set(ExtHostContext.ExtHostStatusBar, new ExtHostStatusBar(rpcProtocol, extHostCommands.converter));
 	const extHostSpeech = rpcProtocol.set(ExtHostContext.ExtHostSpeech, new ExtHostSpeech(rpcProtocol));
+	// Agent workspace event bridge (before `assertRegistered`, which checks all ExtHostContext identifiers)
+	const extHostAgentWorkspace = new ExtHostAgentWorkspace(rpcProtocol);
+	rpcProtocol.set(ExtHostContext.ExtHostAgentWorkspace, extHostAgentWorkspace);
 
 	// Check that no named customers are missing
 	const expected = Object.values<ProxyIdentifier<any>>(ExtHostContext);
@@ -1399,6 +1403,7 @@ export function createApiFactoryAndRegisterActors(accessor: ServicesAccessor): I
 		return <typeof vscode>{
 			version: initData.version,
 			// namespaces
+			agentWorkspace: extHostAgentWorkspace.value,
 			ai,
 			authentication,
 			commands,

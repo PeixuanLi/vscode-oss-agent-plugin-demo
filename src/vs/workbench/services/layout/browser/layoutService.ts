@@ -20,7 +20,41 @@ export const enum Parts {
 	PANEL_PART = 'workbench.parts.panel',
 	AUXILIARYBAR_PART = 'workbench.parts.auxiliarybar',
 	EDITOR_PART = 'workbench.parts.editor',
-	STATUSBAR_PART = 'workbench.parts.statusbar'
+	STATUSBAR_PART = 'workbench.parts.statusbar',
+	// Agent workspace: right-hand tool area hosting the embedded editor + terminal
+	TOOLAREA_PART = 'workbench.parts.toolarea'
+}
+
+/**
+ * Three-state semantics of the agent workspace layout (`--agent-workspace`):
+ * - `Normal`: Sidebar (Agent UI) and ToolArea both visible with their remembered widths
+ * - `RightHidden`: ToolArea hidden, Sidebar fills the window
+ * - `RightMaximized`: Sidebar hidden, ToolArea fills the window
+ * The string values are part of the `agentWorkspace.setLayout` command contract.
+ */
+export const enum AgentWorkspaceLayoutMode {
+	Normal = 'normal',
+	RightHidden = 'rightHidden',
+	RightMaximized = 'rightMaximized'
+}
+
+/**
+ * Whether this window was launched with `--agent-workspace`. The check is purely
+ * argument based (synchronous) so that the layout can gate on it before the grid
+ * is created, without waiting for extensions to register.
+ *
+ * The parsed CLI arguments are exposed by the native environment service
+ * (`NativeWorkbenchEnvironmentService.args` on desktop). That type is native-only
+ * per `build/lib/layersChecker`, so the browser layer reads it structurally: on
+ * the web the service has no `args` and the result is `false`.
+ */
+interface IEnvironmentArgsProvider {
+	readonly args?: { readonly 'agent-workspace'?: boolean };
+}
+
+export function isAgentWorkspaceEnabled(environmentService: unknown): boolean {
+	const argsProvider = environmentService as IEnvironmentArgsProvider | undefined;
+	return !!argsProvider?.args?.['agent-workspace'];
 }
 
 export const enum LayoutSettings {
@@ -95,6 +129,7 @@ export function panelOpensMaximizedFromString(str: string): PanelOpensMaximizedO
 
 export type MULTI_WINDOW_PARTS = Parts.EDITOR_PART | Parts.STATUSBAR_PART | Parts.TITLEBAR_PART;
 export type SINGLE_WINDOW_PARTS = Exclude<Parts, MULTI_WINDOW_PARTS>;
+export type RESIZABLE_WIDTH_PARTS = Parts.SIDEBAR_PART | Parts.AUXILIARYBAR_PART | Parts.TOOLAREA_PART;
 
 export interface IWorkbenchLayoutService extends ILayoutService {
 
@@ -268,6 +303,31 @@ export interface IWorkbenchLayoutService extends ILayoutService {
 	 * Resize the provided part in the main window.
 	 */
 	resizePart(part: Parts, sizeChangeWidth: number, sizeChangeHeight: number): void;
+
+	/**
+	 * Sets the absolute width (px) of a horizontally resizable part in the main window
+	 * (side bar, auxiliary bar, tool area). Unlike `resizePart` this is not a relative delta.
+	 */
+	setPartSize(part: RESIZABLE_WIDTH_PARTS, width: number): void;
+
+	/**
+	 * `true` when the window was launched with `--agent-workspace`: the native activity
+	 * bar / editor / panel / status bar stay hidden and the grid is
+	 * Sidebar (Agent UI) | ToolArea (embedded editor + terminal).
+	 */
+	readonly isAgentWorkspace: boolean;
+
+	/**
+	 * Current three-state mode of the agent workspace layout. Only meaningful when
+	 * `isAgentWorkspace` is `true`.
+	 */
+	readonly agentWorkspaceLayoutMode: AgentWorkspaceLayoutMode;
+
+	/**
+	 * Switches the agent workspace layout mode. When `mode` is `normal`, an optional
+	 * `widthRatio` (0..1 of the window width) sets the tool area width.
+	 */
+	setAgentWorkspaceLayout(mode: AgentWorkspaceLayoutMode, widthRatio?: number): void;
 
 	/**
 	 * Register a part to participate in the layout.

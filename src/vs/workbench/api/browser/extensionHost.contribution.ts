@@ -88,6 +88,7 @@ import './mainThreadSecretState';
 import './mainThreadShare';
 import './mainThreadProfilContentHandlers';
 import './mainThreadAiRelatedInformation';
+import './mainThreadAgentWorkspace';
 import './mainThreadAiEmbeddingVector';
 import './mainThreadIssueReporter';
 

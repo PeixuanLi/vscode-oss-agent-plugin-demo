@@ -58,6 +58,8 @@ export interface NativeParsedArgs {
 	logExtensionHostCommunication?: boolean;
 	'extensions-dir'?: string;
 	'extensions-download-dir'?: string;
+	// Agent Workspace: launch into the "left Agent + right tools" two-column layout (gates the agentWorkspace contrib)
+	'agent-workspace'?: boolean;
 	'builtin-extensions-dir'?: string;
 	extensionDevelopmentPath?: string[]; // undefined or array of 1 or more local paths or URIs
 	extensionTestsPath?: string; // either a local path or a URI

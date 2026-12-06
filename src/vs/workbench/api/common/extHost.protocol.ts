@@ -100,6 +100,21 @@ export interface MainThreadClipboardShape extends IDisposable {
 	$writeText(value: string): Promise<void>;
 }
 
+/**
+ * Agent workspace event bridge (`--agent-workspace`): the main side subscribes to the
+ * agent terminals' data / exit events and pushes them to the ext host in batches
+ * (16ms or 4KB) with in-flight based backpressure, so `vim` / `yes` style output
+ * floods cannot overwhelm the IPC. The ext host exposes them as
+ * `vscode.agentWorkspace.onTerminalOutput` / `onTerminalExit`.
+ */
+export interface MainThreadAgentWorkspaceShape extends IDisposable {
+}
+
+export interface ExtHostAgentWorkspaceShape extends IDisposable {
+	$onTerminalOutput(terminalId: number, data: string): Promise<void>;
+	$onTerminalExit(terminalId: number, exitCode: number | undefined): Promise<void>;
+}
+
 export interface MainThreadCommandsShape extends IDisposable {
 	$registerCommand(id: string): void;
 	$unregisterCommand(id: string): void;
@@ -2730,6 +2745,7 @@ export const MainContext = {
 	MainThreadChatAgents2: createProxyIdentifier<MainThreadChatAgentsShape2>('MainThreadChatAgents2'),
 	MainThreadChatVariables: createProxyIdentifier<MainThreadChatVariablesShape>('MainThreadChatVariables'),
 	MainThreadClipboard: createProxyIdentifier<MainThreadClipboardShape>('MainThreadClipboard'),
+	MainThreadAgentWorkspace: createProxyIdentifier<MainThreadAgentWorkspaceShape>('MainThreadAgentWorkspace'),
 	MainThreadCommands: createProxyIdentifier<MainThreadCommandsShape>('MainThreadCommands'),
 	MainThreadComments: createProxyIdentifier<MainThreadCommentsShape>('MainThreadComments'),
 	MainThreadConfiguration: createProxyIdentifier<MainThreadConfigurationShape>('MainThreadConfiguration'),
@@ -2836,6 +2852,7 @@ export const ExtHostContext = {
 	ExtHostSecretState: createProxyIdentifier<ExtHostSecretStateShape>('ExtHostSecretState'),
 	ExtHostStorage: createProxyIdentifier<ExtHostStorageShape>('ExtHostStorage'),
 	ExtHostUrls: createProxyIdentifier<ExtHostUrlsShape>('ExtHostUrls'),
+	ExtHostAgentWorkspace: createProxyIdentifier<ExtHostAgentWorkspaceShape>('ExtHostAgentWorkspace'),
 	ExtHostUriOpeners: createProxyIdentifier<ExtHostUriOpenersShape>('ExtHostUriOpeners'),
 	ExtHostProfileContentHandlers: createProxyIdentifier<ExtHostProfileContentHandlersShape>('ExtHostProfileContentHandlers'),
 	ExtHostOutputService: createProxyIdentifier<ExtHostOutputServiceShape>('ExtHostOutputService'),

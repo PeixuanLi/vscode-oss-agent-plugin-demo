@@ -12,7 +12,7 @@ import { isWindows, isLinux, isMacintosh, isWeb, isNative, isIOS } from 'vs/base
 import { EditorInputCapabilities, GroupIdentifier, isResourceEditorInput, IUntypedEditorInput, pathsToEditors } from 'vs/workbench/common/editor';
 import { SidebarPart } from 'vs/workbench/browser/parts/sidebar/sidebarPart';
 import { PanelPart } from 'vs/workbench/browser/parts/panel/panelPart';
-import { Position, Parts, PanelOpensMaximizedOptions, IWorkbenchLayoutService, positionFromString, positionToString, panelOpensMaximizedFromString, PanelAlignment, ActivityBarPosition, LayoutSettings, MULTI_WINDOW_PARTS, SINGLE_WINDOW_PARTS } from 'vs/workbench/services/layout/browser/layoutService';
+import { Position, Parts, PanelOpensMaximizedOptions, IWorkbenchLayoutService, positionFromString, positionToString, panelOpensMaximizedFromString, PanelAlignment, ActivityBarPosition, LayoutSettings, MULTI_WINDOW_PARTS, SINGLE_WINDOW_PARTS, RESIZABLE_WIDTH_PARTS, AgentWorkspaceLayoutMode, isAgentWorkspaceEnabled } from 'vs/workbench/services/layout/browser/layoutService';
 import { isTemporaryWorkspace, IWorkspaceContextService, WorkbenchState } from 'vs/platform/workspace/common/workspace';
 import { IStorageService, StorageScope, StorageTarget, WillSaveStateReason } from 'vs/platform/storage/common/storage';
 import { IConfigurationChangeEvent, IConfigurationService } from 'vs/platform/configuration/common/configuration';
@@ -107,6 +107,19 @@ enum LayoutClasses {
 
 interface IPathToOpen extends IPath {
 	readonly viewColumn?: number;
+}
+
+/**
+ * Parts may optionally implement `focus()` so that `Layout.focus()` /
+ * `focusPart()` can hand focus to their inner content (used by the agent
+ * workspace `ToolAreaPart`, which forwards to the active editor or terminal).
+ */
+interface IFocusablePart extends Part {
+	focus(): void;
+}
+
+function isFocusablePart(part: Part): part is IFocusablePart {
+	return typeof (part as IFocusablePart).focus === 'function';
 }
 
 interface IInitialEditorsState {
@@ -252,6 +265,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	private auxiliaryBarPartView!: ISerializableView;
 	private editorPartView!: ISerializableView;
 	private statusBarPartView!: ISerializableView;
+	private toolAreaPartView: ISerializableView | undefined; // agent workspace only (registered by the agentWorkspace contrib before the grid is created)
+
+	// Agent workspace (`--agent-workspace`): the native activity bar / editor /
+	// panel / status bar are kept hidden and the grid is Sidebar | ToolAreaPart.
+	private _isAgentWorkspace = false;
+	get isAgentWorkspace(): boolean { return this._isAgentWorkspace; }
 
 	private environmentService!: IBrowserWorkbenchEnvironmentService;
 	private extensionService!: IExtensionService;
@@ -299,6 +318,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.telemetryService = accessor.get(ITelemetryService);
 		this.auxiliaryWindowService = accessor.get(IAuxiliaryWindowService);
 
+		// Agent workspace gating is purely argument based so that it is known
+		// synchronously, before any layout state is loaded (see `initLayoutState`).
+		// Native only: the flag arrives through the process arguments.
+		this._isAgentWorkspace = isNative && isAgentWorkspaceEnabled(this.environmentService);
+
 		// Parts
 		this.editorService = accessor.get(IEditorService);
 		this.mainPartEditorService = this.editorService.createScoped('main', this._store);
@@ -321,6 +345,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 		// Restore editor if hidden
 		const showEditorIfHidden = () => {
+			if (this.isAgentWorkspace) {
+				return; // the main editor area is hidden by design in the agent workspace
+			}
 			if (!this.isVisible(Parts.EDITOR_PART, mainWindow)) {
 				this.toggleMaximizedPanel();
 			}
@@ -492,6 +519,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	private setSideBarPosition(position: Position): void {
+		if (this.isAgentWorkspace) {
+			return; // side bar is pinned to the left (Agent column) in the agent workspace
+		}
 		const activityBar = this.getPart(Parts.ACTIVITYBAR_PART);
 		const sideBar = this.getPart(Parts.SIDEBAR_PART);
 		const auxiliaryBar = this.getPart(Parts.AUXILIARYBAR_PART);
@@ -570,9 +600,13 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.stateModel = new LayoutStateModel(this.storageService, this.configurationService, this.contextService, this.parent);
 		this.stateModel.load();
 
-		// Both editor and panel should not be hidden on startup
-		if (this.stateModel.getRuntimeValue(LayoutStateKeys.PANEL_HIDDEN) && this.stateModel.getRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN)) {
-			this.stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN, false);
+		if (this.isAgentWorkspace) {
+			this.applyAgentWorkspaceState();
+		} else {
+			// Both editor and panel should not be hidden on startup
+			if (this.stateModel.getRuntimeValue(LayoutStateKeys.PANEL_HIDDEN) && this.stateModel.getRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN)) {
+				this.stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN, false);
+			}
 		}
 
 		this.stateModel.onDidChangeState(change => {
@@ -689,6 +723,90 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.updateWindowsBorder(true);
 	}
 
+	/**
+	 * Agent workspace (`--agent-workspace`): the native activity bar / editor / panel /
+	 * status bar / auxiliary bar are hidden by design and the grid is
+	 * Sidebar (Agent UI) | ToolAreaPart. The hidden sequence has to be written into
+	 * the state model here, i.e. before `createGridDescriptor` reads it: doing it
+	 * later (e.g. from a contribution) would render the normal layout first and
+	 * then flip, causing a flash on startup. This also relaxes the two
+	 * "editor and panel cannot be hidden at the same time" constraints, because
+	 * the side bar and tool area occupy the grid instead.
+	 */
+	private applyAgentWorkspaceState(): void {
+		const stateModel = this.stateModel;
+
+		// Native parts: always hidden
+		stateModel.setRuntimeValue(LayoutStateKeys.ACTIVITYBAR_HIDDEN, true);
+		stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN, true);
+		stateModel.setRuntimeValue(LayoutStateKeys.PANEL_HIDDEN, true);
+		stateModel.setRuntimeValue(LayoutStateKeys.STATUSBAR_HIDDEN, true);
+		stateModel.setRuntimeValue(LayoutStateKeys.AUXILIARYBAR_HIDDEN, true);
+
+		// Deterministic grid: side bar left, panel bottom, centered (the panel is
+		// hidden, but `arrangeMiddleSectionNodes` branches on these values)
+		stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_POSITON, Position.LEFT);
+		stateModel.setRuntimeValue(LayoutStateKeys.PANEL_POSITION, Position.BOTTOM);
+		stateModel.setRuntimeValue(LayoutStateKeys.PANEL_ALIGNMENT, 'center');
+
+		// Three-state mode of the previous session (first launch: normal). Guard
+		// against unknown persisted values.
+		const storedMode = stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_MODE);
+		this.applyAgentWorkspaceLayoutMode(
+			storedMode === AgentWorkspaceLayoutMode.RightHidden || storedMode === AgentWorkspaceLayoutMode.RightMaximized
+				? storedMode
+				: AgentWorkspaceLayoutMode.Normal
+		);
+
+		// Not applicable in the agent workspace
+		stateModel.setRuntimeValue(LayoutStateKeys.ZEN_MODE_ACTIVE, false);
+		stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_CENTERED, false);
+	}
+
+	/**
+	 * Derives the side bar / tool area visibility from the three-state mode.
+	 * Both parts hidden at the same time is never a valid state.
+	 */
+	private applyAgentWorkspaceLayoutMode(mode: AgentWorkspaceLayoutMode): void {
+		this.stateModel.setRuntimeValue(LayoutStateKeys.TOOLAREA_MODE, mode);
+		this.stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN, mode === AgentWorkspaceLayoutMode.RightMaximized);
+		this.stateModel.setRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN, mode === AgentWorkspaceLayoutMode.RightHidden);
+	}
+
+	get agentWorkspaceLayoutMode(): AgentWorkspaceLayoutMode {
+		return this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_MODE);
+	}
+
+	setAgentWorkspaceLayout(mode: AgentWorkspaceLayoutMode, widthRatio?: number): void {
+		if (!this.isAgentWorkspace) {
+			return;
+		}
+
+		// Show the part that becomes visible first so the grid never ends up
+		// with both columns hidden at the same time.
+		switch (mode) {
+			case AgentWorkspaceLayoutMode.Normal:
+				this.setPartHidden(false, Parts.SIDEBAR_PART);
+				this.setPartHidden(false, Parts.TOOLAREA_PART);
+				break;
+			case AgentWorkspaceLayoutMode.RightHidden:
+				this.setPartHidden(false, Parts.SIDEBAR_PART);
+				this.setPartHidden(true, Parts.TOOLAREA_PART);
+				break;
+			case AgentWorkspaceLayoutMode.RightMaximized:
+				this.setPartHidden(false, Parts.TOOLAREA_PART);
+				this.setPartHidden(true, Parts.SIDEBAR_PART);
+				break;
+		}
+
+		this.applyAgentWorkspaceLayoutMode(mode);
+
+		if (mode === AgentWorkspaceLayoutMode.Normal && typeof widthRatio === 'number') {
+			const clamped = Math.min(1, Math.max(0, widthRatio));
+			this.setPartSize(Parts.TOOLAREA_PART, Math.round(this.mainContainerDimension.width * clamped));
+		}
+	}
+
 	private getDefaultLayoutViews(environmentService: IBrowserWorkbenchEnvironmentService, storageService: IStorageService): string[] | undefined {
 		const defaultLayout = environmentService.options?.defaultLayout;
 		if (!defaultLayout) {
@@ -715,6 +833,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		// - always when `window.restoreWindows: preserve`
 
 		if (isTemporaryWorkspace(contextService.getWorkspace())) {
+			return false;
+		}
+
+		// Agent workspace: the hidden main part never restores editors and the
+		// tool area's editor part does not persist its state (by design)
+		if (this.isAgentWorkspace) {
 			return false;
 		}
 
@@ -869,32 +993,41 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			let openEditorsPromise: Promise<unknown> | undefined = undefined;
 			if (editors.length) {
 
-				// we have to map editors to their groups as instructed
-				// by the input. this is important to ensure that we open
-				// the editors in the groups they belong to.
+				if (this.isAgentWorkspace) {
+					// Agent workspace: files passed on the command line go to the tool
+					// area's editor part (resolved through the `activePart` routing of
+					// `EditorParts`); the main part is hidden by design.
+					openEditorsPromise = this.editorService.openEditors(editors.map(({ editor }) => editor), undefined, { validateTrust: true }).catch(error => this.logService.error(error));
+				} else {
 
-				const editorGroupsInVisualOrder = this.editorGroupService.mainPart.getGroups(GroupsOrder.GRID_APPEARANCE);
-				const mapEditorsToGroup = new Map<GroupIdentifier, Set<IUntypedEditorInput>>();
+					// we have to map editors to their groups as instructed
+					// by the input. this is important to ensure that we open
+					// the editors in the groups they belong to.
 
-				for (const editor of editors) {
-					const group = editorGroupsInVisualOrder[(editor.viewColumn ?? 1) - 1]; // viewColumn is index+1 based
+					const editorGroupsInVisualOrder = this.editorGroupService.mainPart.getGroups(GroupsOrder.GRID_APPEARANCE);
+					const mapEditorsToGroup = new Map<GroupIdentifier, Set<IUntypedEditorInput>>();
 
-					let editorsByGroup = mapEditorsToGroup.get(group.id);
-					if (!editorsByGroup) {
-						editorsByGroup = new Set<IUntypedEditorInput>();
-						mapEditorsToGroup.set(group.id, editorsByGroup);
+					for (const editor of editors) {
+						const group = editorGroupsInVisualOrder[(editor.viewColumn ?? 1) - 1]; // viewColumn is index+1 based
+
+						let editorsByGroup = mapEditorsToGroup.get(group.id);
+						if (!editorsByGroup) {
+							editorsByGroup = new Set<IUntypedEditorInput>();
+							mapEditorsToGroup.set(group.id, editorsByGroup);
+						}
+
+						editorsByGroup.add(editor.editor);
 					}
 
-					editorsByGroup.add(editor.editor);
+					openEditorsPromise = Promise.all(Array.from(mapEditorsToGroup).map(async ([groupId, editors]) => {
+						try {
+							await this.editorService.openEditors(Array.from(editors), groupId, { validateTrust: true });
+						} catch (error) {
+							this.logService.error(error);
+						}
+					}));
+
 				}
-
-				openEditorsPromise = Promise.all(Array.from(mapEditorsToGroup).map(async ([groupId, editors]) => {
-					try {
-						await this.editorService.openEditors(Array.from(editors), groupId, { validateTrust: true });
-					} catch (error) {
-						this.logService.error(error);
-					}
-				}));
 			}
 
 			// do not block the overall layout ready flow from potentially
@@ -1109,7 +1242,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 		switch (part) {
 			case Parts.EDITOR_PART:
-				this.editorGroupService.getPart(container).activeGroup.focus();
+				if (this.isAgentWorkspace) {
+					// the main part is hidden: `activePart` routes to the tool area's editor part
+					this.editorGroupService.activePart.activeGroup.focus();
+				} else {
+					this.editorGroupService.getPart(container).activeGroup.focus();
+				}
 				break;
 			case Parts.PANEL_PART: {
 				this.paneCompositeService.getActivePaneComposite(ViewContainerLocation.Panel)?.focus();
@@ -1125,6 +1263,16 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			case Parts.STATUSBAR_PART:
 				this.statusBarService.getPart(container).focus();
 				break;
+			case Parts.TOOLAREA_PART: {
+				// Agent workspace: hand focus to the active editor / terminal inside the tool area
+				const toolArea = this.getPart(Parts.TOOLAREA_PART);
+				if (isFocusablePart(toolArea)) {
+					toolArea.focus();
+				} else {
+					container?.focus();
+				}
+				break;
+			}
 			default: {
 				container?.focus();
 			}
@@ -1183,6 +1331,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 					return !this.stateModel.getRuntimeValue(LayoutStateKeys.ACTIVITYBAR_HIDDEN);
 				case Parts.EDITOR_PART:
 					return !this.stateModel.getRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN);
+				case Parts.TOOLAREA_PART:
+					return !this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN);
 				case Parts.BANNER_PART:
 					return this.workbenchGrid.isViewVisible(this.bannerPartView);
 				default:
@@ -1205,6 +1355,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				return !this.stateModel.getRuntimeValue(LayoutStateKeys.ACTIVITYBAR_HIDDEN);
 			case Parts.EDITOR_PART:
 				return !this.stateModel.getRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN);
+			case Parts.TOOLAREA_PART:
+				return !this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN);
 			default:
 				return false; // any other part cannot be hidden
 		}
@@ -1263,6 +1415,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	focus(): void {
+		if (this.isAgentWorkspace) {
+			// The main editor area is hidden by design; focus the tool area instead
+			this.focusPart(Parts.TOOLAREA_PART);
+			return;
+		}
 		this.focusPart(Parts.EDITOR_PART, getWindow(this.activeContainer));
 	}
 
@@ -1277,7 +1434,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				(this.isVisible(Parts.ACTIVITYBAR_PART) ? this.activityBarPartView.minimumWidth : 0) +
 				(this.isVisible(Parts.SIDEBAR_PART) ? this.sideBarPartView.minimumWidth : 0) +
 				(this.isVisible(Parts.PANEL_PART) && isColumn ? this.panelPartView.minimumWidth : 0) +
-				(this.isVisible(Parts.AUXILIARYBAR_PART) ? this.auxiliaryBarPartView.minimumWidth : 0);
+				(this.isVisible(Parts.AUXILIARYBAR_PART) ? this.auxiliaryBarPartView.minimumWidth : 0) +
+				(this.isVisible(Parts.TOOLAREA_PART) && this.toolAreaPartView ? this.toolAreaPartView.minimumWidth : 0);
 
 			const takenHeight =
 				(this.isVisible(Parts.TITLEBAR_PART, targetWindow) ? this.titleBarPartView.minimumHeight : 0) +
@@ -1298,6 +1456,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	toggleZenMode(skipLayout?: boolean, restoring = false): void {
+		if (this.isAgentWorkspace) {
+			return; // no zen mode in the agent workspace (the main editor area is hidden by design)
+		}
 		this.stateModel.setRuntimeValue(LayoutStateKeys.ZEN_MODE_ACTIVE, !this.stateModel.getRuntimeValue(LayoutStateKeys.ZEN_MODE_ACTIVE));
 		this.state.runtime.zenMode.transitionDisposables.clear();
 
@@ -1436,6 +1597,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	private setStatusBarHidden(hidden: boolean, skipLayout?: boolean): void {
+		if (this.isAgentWorkspace && !hidden) {
+			return; // the status bar stays hidden by design in the agent workspace
+		}
 		this.stateModel.setRuntimeValue(LayoutStateKeys.STATUSBAR_HIDDEN, hidden);
 
 		// Adjust CSS
@@ -1458,6 +1622,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		const auxiliaryBarPart = this.getPart(Parts.AUXILIARYBAR_PART);
 		const sideBar = this.getPart(Parts.SIDEBAR_PART);
 		const statusBar = this.getPart(Parts.STATUSBAR_PART);
+		// Agent workspace: the tool area part is registered by the agentWorkspace
+		// contribution (Starting phase) before this method runs.
+		const toolAreaPart = this.isAgentWorkspace ? this.getPart(Parts.TOOLAREA_PART) : undefined;
 
 		// View references for all parts
 		this.titleBarPartView = titleBar;
@@ -1468,8 +1635,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.panelPartView = panelPart;
 		this.auxiliaryBarPartView = auxiliaryBarPart;
 		this.statusBarPartView = statusBar;
+		this.toolAreaPartView = toolAreaPart;
 
-		const viewMap = {
+		const viewMap: { [key: string]: ISerializableView } = {
 			[Parts.ACTIVITYBAR_PART]: this.activityBarPartView,
 			[Parts.BANNER_PART]: this.bannerPartView,
 			[Parts.TITLEBAR_PART]: this.titleBarPartView,
@@ -1479,6 +1647,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			[Parts.STATUSBAR_PART]: this.statusBarPartView,
 			[Parts.AUXILIARYBAR_PART]: this.auxiliaryBarPartView
 		};
+		if (toolAreaPart) {
+			viewMap[Parts.TOOLAREA_PART] = toolAreaPart;
+		}
 
 		const fromJSON = ({ type }: { type: Parts }) => viewMap[type];
 		const workbenchGrid = SerializableGrid.deserialize(
@@ -1492,7 +1663,10 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.workbenchGrid = workbenchGrid;
 		this.workbenchGrid.edgeSnapping = this.state.runtime.fullscreen;
 
-		for (const part of [titleBar, editorPart, activityBar, panelPart, sideBar, statusBar, auxiliaryBarPart, bannerPart]) {
+		for (const part of [titleBar, editorPart, activityBar, panelPart, sideBar, statusBar, auxiliaryBarPart, bannerPart, toolAreaPart]) {
+			if (!part) {
+				continue;
+			}
 			this._register(part.onDidVisibilityChange((visible) => {
 				if (part === sideBar) {
 					this.setSideBarHidden(!visible, true);
@@ -1502,6 +1676,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 					this.setAuxiliaryBarHidden(!visible, true);
 				} else if (part === editorPart) {
 					this.setEditorHidden(!visible, true);
+				} else if (part === toolAreaPart) {
+					this.setToolAreaHidden(!visible, true);
 				}
 				this._onDidChangePartVisibility.fire();
 				this.handleContainerDidLayout(this.mainContainer, this._mainContainerDimension);
@@ -1527,6 +1703,16 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 					? this.workbenchGrid.getViewCachedVisibleSize(this.auxiliaryBarPartView)
 					: this.workbenchGrid.getViewSize(this.auxiliaryBarPartView).width;
 				this.stateModel.setInitializationValue(LayoutStateKeys.AUXILIARYBAR_SIZE, auxiliaryBarSize as number);
+
+				// Tool Area Size (agent workspace)
+				if (this.toolAreaPartView) {
+					const toolAreaSize = this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN)
+						? this.workbenchGrid.getViewCachedVisibleSize(this.toolAreaPartView)
+						: this.workbenchGrid.getViewSize(this.toolAreaPartView).width;
+					if (typeof toolAreaSize === 'number') {
+						this.stateModel.setInitializationValue(LayoutStateKeys.TOOLAREA_SIZE, toolAreaSize);
+					}
+				}
 
 				this.stateModel.save(true, true);
 			}
@@ -1619,6 +1805,17 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 						height: viewSize.height
 					});
 				break;
+			case Parts.TOOLAREA_PART:
+				if (!this.toolAreaPartView) {
+					return;
+				}
+				viewSize = this.workbenchGrid.getViewSize(this.toolAreaPartView);
+				this.workbenchGrid.resizeView(this.toolAreaPartView,
+					{
+						width: viewSize.width + sizeChangePxWidth,
+						height: viewSize.height
+					});
+				break;
 			case Parts.EDITOR_PART:
 				viewSize = this.workbenchGrid.getViewSize(this.editorPartView);
 
@@ -1654,7 +1851,32 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		}
 	}
 
+	setPartSize(part: RESIZABLE_WIDTH_PARTS, width: number): void {
+		if (!this.workbenchGrid) {
+			return;
+		}
+
+		let view: ISerializableView | undefined;
+		switch (part) {
+			case Parts.SIDEBAR_PART: view = this.sideBarPartView; break;
+			case Parts.AUXILIARYBAR_PART: view = this.auxiliaryBarPartView; break;
+			case Parts.TOOLAREA_PART: view = this.toolAreaPartView; break;
+		}
+		if (!view) {
+			return;
+		}
+
+		const current = this.workbenchGrid.getViewSize(view);
+		this.workbenchGrid.resizeView(view, { width: Math.max(view.minimumWidth, width), height: current.height });
+	}
+
 	private setActivityBarHidden(hidden: boolean, skipLayout?: boolean): void {
+		if (this.isAgentWorkspace && !hidden) {
+			return; // native parts stay hidden by design in the agent workspace
+		}
+		if (hidden && !this.canActivityBarBeHidden()) {
+			return;
+		}
 		if (hidden && !this.canActivityBarBeHidden()) {
 			return;
 		}
@@ -1672,6 +1894,18 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	private setEditorHidden(hidden: boolean, skipLayout?: boolean): void {
+		if (this.isAgentWorkspace) {
+			if (!hidden) {
+				return; // the main editor area stays hidden by design in the agent workspace
+			}
+			// The "editor and panel cannot be hidden at the same time" rule does
+			// not apply: the side bar and tool area occupy the grid instead.
+			this.stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN, true);
+			this.mainContainer.classList.add(LayoutClasses.MAIN_EDITOR_AREA_HIDDEN);
+			this.workbenchGrid.setViewVisible(this.editorPartView, false);
+			return;
+		}
+
 		this.stateModel.setRuntimeValue(LayoutStateKeys.EDITOR_HIDDEN, hidden);
 
 		// Adjust CSS
@@ -1703,6 +1937,15 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 	private setSideBarHidden(hidden: boolean, skipLayout?: boolean): void {
 		this.stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN, hidden);
+
+		// Agent workspace: side bar visibility is the `rightMaximized` dimension of
+		// the three-state mode; keep the persisted mode in sync with every change
+		// (Ctrl+B, command palette, sash double click, ...).
+		if (this.isAgentWorkspace) {
+			this.applyAgentWorkspaceLayoutMode(hidden
+				? AgentWorkspaceLayoutMode.RightMaximized
+				: (this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN) ? AgentWorkspaceLayoutMode.RightHidden : AgentWorkspaceLayoutMode.Normal));
+		}
 
 		// Adjust CSS
 		if (hidden) {
@@ -1810,6 +2053,10 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 	setPanelAlignment(alignment: PanelAlignment, skipLayout?: boolean): void {
 
+		if (this.isAgentWorkspace) {
+			return; // the panel is hidden by design in the agent workspace
+		}
+
 		// Panel alignment only applies to a panel in the bottom position
 		if (this.getPanelPosition() !== Position.BOTTOM) {
 			this.setPanelPosition(Position.BOTTOM);
@@ -1832,6 +2079,10 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		// Return if not initialized fully #105480
 		if (!this.workbenchGrid) {
 			return;
+		}
+
+		if (this.isAgentWorkspace && !hidden) {
+			return; // the panel stays hidden by design in the agent workspace
 		}
 
 		const wasHidden = !this.isVisible(Parts.PANEL_PART);
@@ -1902,6 +2153,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	toggleMaximizedPanel(): void {
+		if (this.isAgentWorkspace) {
+			return; // no panel / main editor toggling in the agent workspace
+		}
 		const size = this.workbenchGrid.getViewSize(this.panelPartView);
 		const panelPosition = this.getPanelPosition();
 		const isMaximized = this.isPanelMaximized();
@@ -1942,6 +2196,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	private setAuxiliaryBarHidden(hidden: boolean, skipLayout?: boolean): void {
+		if (this.isAgentWorkspace && !hidden) {
+			return; // the auxiliary bar stays hidden by design in the agent workspace
+		}
 		this.stateModel.setRuntimeValue(LayoutStateKeys.AUXILIARYBAR_HIDDEN, hidden);
 
 		// Adjust CSS
@@ -1986,6 +2243,46 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.workbenchGrid.setViewVisible(this.auxiliaryBarPartView, !hidden);
 	}
 
+	/**
+	 * Agent workspace: hides / shows the right-hand tool area. The grid caches the
+	 * visible width so that showing restores the last width. Hidden tool area
+	 * content (editors, terminals) stays alive, only the view is collapsed.
+	 */
+	private setToolAreaHidden(hidden: boolean, skipLayout?: boolean): void {
+		if (!this.isAgentWorkspace || !this.toolAreaPartView || !this.workbenchGrid) {
+			return;
+		}
+
+		const wasHidden = this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN);
+		this.stateModel.setRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN, hidden);
+
+		// Keep the three-state mode consistent (never both columns hidden)
+		const sideBarHidden = this.stateModel.getRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN);
+		if (hidden && sideBarHidden) {
+			this.stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN, false);
+			this.workbenchGrid.setViewVisible(this.sideBarPartView, true);
+		}
+		this.applyAgentWorkspaceLayoutMode(hidden
+			? AgentWorkspaceLayoutMode.RightHidden
+			: (sideBarHidden ? AgentWorkspaceLayoutMode.RightMaximized : AgentWorkspaceLayoutMode.Normal));
+
+		if (wasHidden === hidden) {
+			return;
+		}
+
+		// If the tool area becomes hidden, pass focus to the Agent side bar
+		if (hidden && this.hasFocus(Parts.TOOLAREA_PART)) {
+			this.focusPart(Parts.SIDEBAR_PART);
+		}
+
+		// Propagate to grid
+		this.workbenchGrid.setViewVisible(this.toolAreaPartView, !hidden);
+
+		if (!hidden) {
+			this.focusPart(Parts.TOOLAREA_PART);
+		}
+	}
+
 	setPartHidden(hidden: boolean, part: Exclude<SINGLE_WINDOW_PARTS, Parts.STATUSBAR_PART | Parts.TITLEBAR_PART>): void;
 	setPartHidden(hidden: boolean, part: Exclude<MULTI_WINDOW_PARTS, Parts.STATUSBAR_PART | Parts.TITLEBAR_PART>, targetWindow: Window): void;
 	setPartHidden(hidden: boolean, part: Parts, targetWindow: Window = mainWindow): void {
@@ -2002,6 +2299,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 				return this.setAuxiliaryBarHidden(hidden);
 			case Parts.PANEL_PART:
 				return this.setPanelHidden(hidden);
+			case Parts.TOOLAREA_PART:
+				return this.setToolAreaHidden(hidden);
 		}
 	}
 
@@ -2055,6 +2354,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 	}
 
 	setPanelPosition(position: Position): void {
+		if (this.isAgentWorkspace) {
+			return; // the panel is hidden by design in the agent workspace
+		}
 		if (!this.isVisible(Parts.PANEL_PART)) {
 			this.setPanelHidden(false);
 		}
@@ -2166,7 +2468,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 
 		for (const neighborView of neighborViews) {
 			const neighborPart =
-				[Parts.ACTIVITYBAR_PART, Parts.EDITOR_PART, Parts.PANEL_PART, Parts.AUXILIARYBAR_PART, Parts.SIDEBAR_PART, Parts.STATUSBAR_PART, Parts.TITLEBAR_PART]
+				[Parts.ACTIVITYBAR_PART, Parts.EDITOR_PART, Parts.PANEL_PART, Parts.AUXILIARYBAR_PART, Parts.SIDEBAR_PART, Parts.STATUSBAR_PART, Parts.TITLEBAR_PART, Parts.TOOLAREA_PART]
 					.find(partId => this.getPart(partId) === neighborView && this.isVisible(partId, mainWindow));
 
 			if (neighborPart !== undefined) {
@@ -2223,11 +2525,21 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		};
 	}
 
-	private arrangeMiddleSectionNodes(nodes: { editor: ISerializedNode; panel: ISerializedNode; activityBar: ISerializedNode; sideBar: ISerializedNode; auxiliaryBar: ISerializedNode }, availableWidth: number, availableHeight: number): ISerializedNode[] {
+	private arrangeMiddleSectionNodes(nodes: { editor: ISerializedNode; panel: ISerializedNode; activityBar: ISerializedNode; sideBar: ISerializedNode; auxiliaryBar: ISerializedNode; toolArea?: ISerializedNode }, availableWidth: number, availableHeight: number): ISerializedNode[] {
 		const activityBarSize = this.stateModel.getRuntimeValue(LayoutStateKeys.ACTIVITYBAR_HIDDEN) ? 0 : nodes.activityBar.size;
 		const sideBarSize = this.stateModel.getRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN) ? 0 : nodes.sideBar.size;
 		const auxiliaryBarSize = this.stateModel.getRuntimeValue(LayoutStateKeys.AUXILIARYBAR_HIDDEN) ? 0 : nodes.auxiliaryBar.size;
+		const toolAreaSize = !nodes.toolArea || this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN) ? 0 : nodes.toolArea.size;
 		const panelSize = this.stateModel.getInitializationValue(LayoutStateKeys.PANEL_SIZE) ? 0 : nodes.panel.size;
+
+		// Agent workspace: a FLAT middle section `[side bar | editor(hidden) | panel(hidden) | tool area]`.
+		// The native bottom-panel layout nests editor + panel in a sub-branch; with both
+		// children hidden that branch would still reserve its width and absorb the space
+		// freed when a column is hidden, so neither column could fill the window.
+		if (nodes.toolArea) {
+			nodes.editor.size = availableWidth - activityBarSize - sideBarSize - auxiliaryBarSize - panelSize - toolAreaSize;
+			return [nodes.activityBar, nodes.sideBar, nodes.editor, nodes.panel, nodes.auxiliaryBar, nodes.toolArea];
+		}
 
 		const result = [] as ISerializedNode[];
 		if (this.stateModel.getRuntimeValue(LayoutStateKeys.PANEL_POSITION) !== Position.BOTTOM) {
@@ -2254,6 +2566,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			const sideBarNextToEditor = !(panelAlignment === 'center' || (sideBarPosition === Position.LEFT && panelAlignment === 'right') || (sideBarPosition === Position.RIGHT && panelAlignment === 'left'));
 			const auxiliaryBarNextToEditor = !(panelAlignment === 'center' || (sideBarPosition === Position.RIGHT && panelAlignment === 'right') || (sideBarPosition === Position.LEFT && panelAlignment === 'left'));
 
+			// Like the auxiliary bar, the tool area lives INSIDE the editor section when it is
+			// next to the editor (the section is `availableWidth` wide), so its size is only
+			// subtracted when it is placed outside of it.
 			const editorSectionWidth = availableWidth - activityBarSize - (sideBarNextToEditor ? 0 : sideBarSize) - (auxiliaryBarNextToEditor ? 0 : auxiliaryBarSize);
 			result.push({
 				type: 'branch',
@@ -2353,13 +2668,22 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 			visible: !this.stateModel.getRuntimeValue(LayoutStateKeys.PANEL_HIDDEN)
 		};
 
+		// Agent workspace: right-hand tool area, takes the remembered width and
+		// the three-state visibility (see `applyAgentWorkspaceState`).
+		const toolAreaNode: ISerializedLeafNode | undefined = this.toolAreaPartView ? {
+			type: 'leaf',
+			data: { type: Parts.TOOLAREA_PART },
+			size: this.stateModel.getInitializationValue(LayoutStateKeys.TOOLAREA_SIZE),
+			visible: this.isVisible(Parts.TOOLAREA_PART)
+		} : undefined;
 
 		const middleSection: ISerializedNode[] = this.arrangeMiddleSectionNodes({
 			activityBar: activityBarNode,
 			auxiliaryBar: auxiliaryBarNode,
 			editor: editorNode,
 			panel: panelNode,
-			sideBar: sideBarNode
+			sideBar: sideBarNode,
+			toolArea: toolAreaNode
 		}, width, middleSectionHeight);
 
 		const result: ISerializedGrid = {
@@ -2503,6 +2827,7 @@ const LayoutStateKeys = {
 	SIDEBAR_SIZE: new InitializationStateKey<number>('sideBar.size', StorageScope.PROFILE, StorageTarget.MACHINE, 200),
 	AUXILIARYBAR_SIZE: new InitializationStateKey<number>('auxiliaryBar.size', StorageScope.PROFILE, StorageTarget.MACHINE, 200),
 	PANEL_SIZE: new InitializationStateKey<number>('panel.size', StorageScope.PROFILE, StorageTarget.MACHINE, 300),
+	TOOLAREA_SIZE: new InitializationStateKey<number>('toolArea.size', StorageScope.PROFILE, StorageTarget.MACHINE, 600),
 
 	PANEL_LAST_NON_MAXIMIZED_HEIGHT: new RuntimeStateKey<number>('panel.lastNonMaximizedHeight', StorageScope.PROFILE, StorageTarget.MACHINE, 300),
 	PANEL_LAST_NON_MAXIMIZED_WIDTH: new RuntimeStateKey<number>('panel.lastNonMaximizedWidth', StorageScope.PROFILE, StorageTarget.MACHINE, 300),
@@ -2519,7 +2844,11 @@ const LayoutStateKeys = {
 	EDITOR_HIDDEN: new RuntimeStateKey<boolean>('editor.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, false),
 	PANEL_HIDDEN: new RuntimeStateKey<boolean>('panel.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, true),
 	AUXILIARYBAR_HIDDEN: new RuntimeStateKey<boolean>('auxiliaryBar.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, true),
-	STATUSBAR_HIDDEN: new RuntimeStateKey<boolean>('statusBar.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, false, true)
+	STATUSBAR_HIDDEN: new RuntimeStateKey<boolean>('statusBar.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, false, true),
+
+	// Agent workspace (`--agent-workspace`) tool area
+	TOOLAREA_HIDDEN: new RuntimeStateKey<boolean>('toolArea.hidden', StorageScope.WORKSPACE, StorageTarget.MACHINE, false),
+	TOOLAREA_MODE: new RuntimeStateKey<AgentWorkspaceLayoutMode>('toolArea.mode', StorageScope.WORKSPACE, StorageTarget.MACHINE, AgentWorkspaceLayoutMode.Normal),
 
 } as const;
 
@@ -2616,6 +2945,7 @@ class LayoutStateModel extends Disposable {
 		LayoutStateKeys.GRID_SIZE.defaultValue = { height: workbenchDimensions.height, width: workbenchDimensions.width };
 		LayoutStateKeys.SIDEBAR_SIZE.defaultValue = Math.min(300, workbenchDimensions.width / 4);
 		LayoutStateKeys.AUXILIARYBAR_SIZE.defaultValue = Math.min(300, workbenchDimensions.width / 4);
+		LayoutStateKeys.TOOLAREA_SIZE.defaultValue = Math.max(480, Math.round(workbenchDimensions.width * 0.6));
 		LayoutStateKeys.PANEL_SIZE.defaultValue = (this.stateCache.get(LayoutStateKeys.PANEL_POSITION.name) ?? LayoutStateKeys.PANEL_POSITION.defaultValue) === 'bottom' ? workbenchDimensions.height / 3 : workbenchDimensions.width / 4;
 		LayoutStateKeys.SIDEBAR_HIDDEN.defaultValue = this.contextService.getWorkbenchState() === WorkbenchState.EMPTY;
 
