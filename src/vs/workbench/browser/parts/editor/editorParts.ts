@@ -6,6 +6,7 @@
 import { localize } from 'vs/nls';
 import { EditorGroupLayout, GroupDirection, GroupLocation, GroupOrientation, GroupsArrangement, GroupsOrder, IAuxiliaryEditorPart, IAuxiliaryEditorPartCreateEvent, IEditorDropTargetDelegate, IEditorGroupsService, IEditorSideGroup, IFindGroupScope, IMergeGroupOptions } from 'vs/workbench/services/editor/common/editorGroupsService';
 import { Emitter } from 'vs/base/common/event';
+import { getActiveDocument } from 'vs/base/browser/dom';
 import { DisposableStore, IDisposable, toDisposable } from 'vs/base/common/lifecycle';
 import { GroupIdentifier } from 'vs/workbench/common/editor';
 import { EditorPart, MainEditorPart } from 'vs/workbench/browser/parts/editor/editorPart';
@@ -63,6 +64,14 @@ export class EditorParts extends MultiWindowParts<EditorPart> implements IEditor
 		disposables.add(super.registerPart(part));
 
 		this.registerEditorPartListeners(part, disposables);
+
+		// Unlike the auxiliary window flow, embedded parts are registered after
+		// they have been created. The initial group was created without going
+		// through `onDidAddGroup`, so fire the event here to give listeners
+		// (e.g. `EditorService`) a chance to pick the group up.
+		if (part.isReady && part.activeGroup) {
+			this._onDidAddGroup.fire(part.activeGroup);
+		}
 
 		return disposables;
 	}
@@ -185,6 +194,23 @@ export class EditorParts extends MultiWindowParts<EditorPart> implements IEditor
 	//#endregion
 
 	//#region Editor Groups Service
+
+	override get activePart(): EditorPart {
+		// Parts embedded into the same document cannot be resolved by document,
+		// so prefer the part that currently contains the focused element.
+		// This makes global commands (e.g. Ctrl+S) target the embedded part
+		// while it has focus.
+		const activeElement = getActiveDocument().activeElement;
+		if (activeElement) {
+			for (const part of this.parts) {
+				if (part.element?.contains(activeElement)) {
+					return part;
+				}
+			}
+		}
+
+		return super.activePart; // fallback: resolve by document (auxiliary windows)
+	}
 
 	get activeGroup(): IEditorGroupView {
 		return this.activePart.activeGroup;

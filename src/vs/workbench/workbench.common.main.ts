@@ -384,4 +384,7 @@ import 'vs/workbench/contrib/share/browser/share.contribution';
 // Account Entitlements
 import 'vs/workbench/contrib/accountEntitlements/browser/accountsEntitlements.contribution';
 
+// Agent PoC (embedded EditorPart + terminal group)
+import 'vs/workbench/contrib/agentPoC/browser/agentPoC.contribution';
+
 //#endregion

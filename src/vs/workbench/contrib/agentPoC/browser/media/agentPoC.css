@@ -1,0 +1,179 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* --- Floating root container (holds embedded editor and/or terminal areas) --- */
+
+.monaco-workbench .agent-embed-root {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	resize: both;
+	overflow: hidden;
+	min-width: 420px;
+	min-height: 240px;
+	background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
+.monaco-workbench .agent-embed-root .agent-embed-titlebar {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	height: 24px;
+	cursor: move;
+	user-select: none;
+	background: var(--vscode-titleBar-activeBackground, var(--vscode-panel-background));
+	border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.monaco-workbench .agent-embed-root .agent-embed-title {
+	flex: 1 1 auto;
+	padding: 0 8px;
+	font-size: 12px;
+	opacity: 0.8;
+	color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.monaco-workbench .agent-embed-root .agent-embed-titlebar-close {
+	flex: 0 0 auto;
+	padding: 0 8px;
+	cursor: pointer;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	color: var(--vscode-titleBar-activeForeground, var(--vscode-foreground));
+}
+
+.monaco-workbench .agent-embed-root .agent-embed-titlebar-close:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.monaco-workbench .agent-embed-root .agent-embed-content {
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: row;
+	align-items: stretch;
+	gap: 8px;
+	min-height: 0;
+	padding: 4px;
+}
+
+.monaco-workbench .agent-embed-content > .agent-embed-area {
+	position: relative;
+	flex: 1 1 50%;
+	min-width: 200px;
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* Block layout so the `.part.editor` child (block, `width: auto`,
+ * `height: 100%`) fills the area exactly like in auxiliary windows.
+ * A flex row container would collapse it to content width (0).
+ * Scoped to the editor kind: the generic rule would otherwise win the
+ * `display` cascade over `.agent-embed-terminal` (higher specificity) and
+ * collapse the terminal page container to 0 height. */
+.monaco-workbench .agent-embed-content > .agent-embed-area.editor {
+	display: block;
+}
+
+/* --- Embedded editor part container --- */
+
+.monaco-workbench .agent-embed-content > .agent-embed-area > .part.editor {
+	width: 100%;
+}
+
+/* --- Embedded terminal group --- */
+
+.monaco-workbench .agent-embed-terminal {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	width: 100%;
+	position: relative;
+	overflow: hidden;
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-page-container {
+	flex: 1 1 auto;
+	position: relative;
+	overflow: hidden;
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-page {
+	position: absolute;
+	inset: 0;
+}
+
+/* Replica of terminal.css scoped rules (`.terminal-editor` / `.pane-body.integrated-terminal`):
+ * the native rules do not apply outside those containers, so replicate them here. */
+.monaco-workbench .agent-embed-terminal .terminal-wrapper {
+	display: block;
+	height: 100%;
+	box-sizing: border-box;
+	background-color: var(--vscode-terminal-background, var(--vscode-editorPane-background));
+}
+
+.monaco-workbench .agent-embed-terminal .xterm {
+	/* Bottom align the terminal within the page */
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	right: 0;
+}
+
+/* --- Lightweight tab strip (PoC styling, no native tab replication required) --- */
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-strip {
+	display: flex;
+	flex: 0 0 auto;
+	height: 30px;
+	align-items: center;
+	background: var(--vscode-terminal-background, var(--vscode-panel-background));
+	border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab {
+	padding: 0 10px;
+	cursor: pointer;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	font-size: 12px;
+	color: var(--vscode-foreground);
+	opacity: 0.8;
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab.active {
+	opacity: 1;
+	border-bottom: 1px solid var(--vscode-terminal-tab-activeBorder, var(--vscode-focusBorder));
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-label {
+	margin-right: 6px;
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-close {
+	padding: 0 3px;
+	border-radius: 3px;
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-close:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-add {
+	padding: 0 10px;
+	cursor: pointer;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	color: var(--vscode-foreground);
+}
+
+.monaco-workbench .agent-embed-terminal .agent-embed-tab-add:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
