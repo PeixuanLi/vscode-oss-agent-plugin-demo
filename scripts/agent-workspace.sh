@@ -97,7 +97,10 @@ echo "  user-data   : $USER_DATA_DIR"
 echo "  extensions  : $EXTENSIONS_DIR"
 echo "  logs        : $LOG_DIR (renderer/extension host logs under <user-data>/logs/)"
 
-exec "$BIN" "${APP_ARGS[@]}" \
+# `${arr[@]+"${arr[@]}"}` is the bash-3.2-safe empty-array expansion (macOS's
+# system bash errors on `"${APP_ARGS[@]}"` with `set -u` when the array is empty,
+# i.e. whenever the packaged app is used).
+exec "$BIN" ${APP_ARGS[@]+"${APP_ARGS[@]}"} \
 	--user-data-dir="$USER_DATA_DIR" \
 	--extensions-dir="$EXTENSIONS_DIR" \
 	--skip-welcome --skip-release-notes --disable-workspace-trust \

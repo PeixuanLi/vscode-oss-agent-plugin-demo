@@ -1844,7 +1844,12 @@ suite('EditorParts agent workspace patches (A: focus-aware activePart, B: regist
 
 		const service = disposables.add(instantiationService.createInstance(TestEditorParts));
 		const mainPart = service.testMainPart;
-		mainPart.create(document.createElement('div'));
+		// Both parts must live in the document: `focus()` silently no-ops inside a
+		// detached container, which would break the focus-based assertions below.
+		const mainContainer = mainWindow.document.createElement('div');
+		mainWindow.document.body.appendChild(mainContainer);
+		disposables.add({ dispose: () => mainContainer.remove() });
+		mainPart.create(mainContainer);
 		mainPart.layout(400, 300, 0, 0);
 		await mainPart.whenReady;
 

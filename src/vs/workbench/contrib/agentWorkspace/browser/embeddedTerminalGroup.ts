@@ -77,7 +77,9 @@ export class EmbeddedTerminalGroup extends Disposable {
 		// --- Bar: [▼ label] [+] [⫶] [✎] [🗑] ---
 		this._bar = dom.append(this._element, dom.$('.agent-terminal-bar'));
 		this._dropdownTrigger = dom.append(this._bar, dom.$('.agent-terminal-dropdown'));
-		dom.append(this._dropdownTrigger, dom.$(ThemeIcon.asClassName(Codicon.chevronDown)!));
+		// `dom.$` reads a tag selector: a space-separated class string ('codicon codicon-x')
+		// silently becomes the tag name and no glyph renders — use the dotted form.
+		dom.append(this._dropdownTrigger, dom.$('.codicon.codicon-chevron-down'));
 		this._dropdownLabel = dom.append(this._dropdownTrigger, dom.$('.agent-terminal-dropdown-label'));
 		this._register(dom.addDisposableListener(this._dropdownTrigger, dom.EventType.CLICK, () => this.showDropdown()));
 		this._register(dom.addDisposableListener(this._dropdownTrigger, dom.EventType.CONTEXT_MENU, (event: MouseEvent) => {
@@ -90,7 +92,7 @@ export class EmbeddedTerminalGroup extends Disposable {
 		const actionBar = this._register(new ActionBar(actions, {
 			animated: false,
 			orientation: ActionsOrientation.HORIZONTAL,
-			actionViewItemProvider: (action, options) => new ActionViewItem(null, action, { ...options, icon: true })
+			actionViewItemProvider: (action, options) => new ActionViewItem(null, action, { ...options, icon: true, label: false })
 		}));
 		const iconAction = (id: string, icon: ThemeIcon, title: string, run: () => void): IAction =>
 			new Action(`agentWorkspace.terminal.bar.${id}`, title, ThemeIcon.asClassName(icon), true, run);
@@ -349,9 +351,12 @@ export class EmbeddedTerminalGroup extends Disposable {
 
 		this._groups.forEach((entry, index) => {
 			const splitCount = entry.group.terminalInstances.length;
+			// `group.title` derives from the instance titles and is still empty right
+			// after creation: fall back to the placeholder the dropdown label uses.
+			const title = entry.group.title || localize('agentWorkspace.terminal.empty', "Terminal");
 			const label = splitCount > 1
-				? localize('agentWorkspace.terminal.entrySplit', "{0} ({1} splits)", entry.group.title, splitCount)
-				: entry.group.title;
+				? localize('agentWorkspace.terminal.entrySplit', "{0} ({1} splits)", title, splitCount)
+				: title;
 			const action = new Action(`agentWorkspace.terminal.switch.${entry.id}`, label, undefined, true, () => this.switchTo(index));
 			action.checked = index === this._activeIndex;
 			actions.push(action);

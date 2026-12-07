@@ -61,11 +61,11 @@ try {
 	await evaluate(`document.querySelector('.agent-toolarea-tab.terminal').click()`);
 	await sleep(400);
 	check('T-0 terminal tab active', await evaluate(`document.querySelector('.agent-toolarea-tab.terminal').classList.contains('active')`));
-	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'New Terminal').click()`);
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'New Terminal').click()`);
 	const opened = await waitFor(() => evaluate(`!!document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper .xterm')`), 20000);
 	check('T-1 new terminal renders an xterm in the tool area', !!opened);
 	await waitFor(() => evaluate(`document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper')?.xterm?.cols !== 80`), 10000); // laid out (no longer the 80x30 default)
-	const dims = JSON.parse(await evaluate(`(function(){ const w = document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper'); const x = w.xterm; const r = w.getBoundingClientRect(); return JSON.stringify({ cols: x.cols, rows: x.rows, width: Math.round(r.width), height: Math.round(r.height), charWidth: x._core._renderService.dimensions.css.cell.width }); })()`));
+	let dims = JSON.parse(await evaluate(`(function(){ const w = document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper'); const x = w.xterm; const r = w.getBoundingClientRect(); return JSON.stringify({ cols: x.cols, rows: x.rows, width: Math.round(r.width), height: Math.round(r.height), charWidth: x._core._renderService.dimensions.css.cell.width }); })()`));
 	check('T-2 xterm dimensions match the container (not the hidden native panel)', dims.cols > 20 && dims.rows > 5 && Math.abs(dims.cols * dims.charWidth - (dims.width - 40)) < dims.charWidth * 4, JSON.stringify(dims));
 	const pagesCenter = await center('.agent-terminal-pages');
 	await click(pagesCenter.x, pagesCenter.y);
@@ -123,7 +123,7 @@ try {
 	await sleep(300);
 	check('B-5 terminal dropdown lists the group + New/Split/Rename/Close actions', /zsh|bash|sh/.test(dd) && /New Terminal/.test(dd) && /Close Terminal/.test(dd), dd);
 	// ------------------------------------------------------------------ split + sash drag (B-6)
-	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'Split Terminal').click()`);
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'Split Terminal').click()`);
 	const panes = await waitFor(() => evaluate(`document.querySelectorAll('.agent-terminal-page:not([style*="none"]) .terminal-split-pane').length`), 15000);
 	check('B-6 split creates two side-by-side panes', panes === 2, `panes=${panes}`);
 	await sleep(800);
@@ -139,7 +139,7 @@ try {
 	}
 	check('B-6 dragging the split sash changes the pane ratio', after[0] > before[0] + 40, `before=${before.join('/')} after=${after.join('/')}`);
 	// ------------------------------------------------------------------ second group + dropdown switch keeps session (B-5)
-	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'New Terminal').click()`);
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'New Terminal').click()`);
 	await waitFor(() => evaluate(`document.querySelectorAll('.agent-terminal-page').length === 2`), 15000);
 	await sleep(600);
 	await typeText('echo SECOND GROUP OK');
@@ -148,12 +148,25 @@ try {
 	const label2 = await evaluate(`document.querySelector('.agent-terminal-dropdown-label').textContent`);
 	check('B-5 second terminal becomes the active dropdown entry', /zsh|bash|sh/.test(label2), `label=${label2}`);
 	// switch back to the first group (the native popup cannot be driven headlessly: use the list API)
-		await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'Close Terminal').click()`);
+		await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'Close Terminal').click()`);
 	await sleep(500);
 	const firstPageVisible = await evaluate(`!document.querySelector('.agent-terminal-page').style.display`);
 	const stillThere = (await bufferText()).includes('AFTER CTRL C OK');
 	check('B-5 closing the active group activates the remaining one with its session intact', firstPageVisible && stillThere, `session preserved=${stillThere}`);
 	// ------------------------------------------------------------------ window resize relayout (T-2 / E-6)
+	// Reset to a single un-split terminal first: the active group above may be a split,
+	// whose per-pane cols can never reach the single-pane baseline during the resize checks.
+	for (let i = 0; i < 10; i++) {
+		const n = await evaluate(`document.querySelectorAll('.agent-terminal-page').length`);
+		if (!n) { break; }
+		await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'Close Terminal').click()`);
+		await sleep(400);
+	}
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'New Terminal').click()`);
+	await waitFor(() => evaluate(`!!document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper .xterm')`), 20000);
+	await waitFor(() => evaluate(`document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper')?.xterm?.cols !== 80`), 10000);
+	await sleep(600);
+	dims = JSON.parse(await evaluate(`(function(){ const w = document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper'); const x = w.xterm; const r = w.getBoundingClientRect(); return JSON.stringify({ cols: x.cols, rows: x.rows, width: Math.round(r.width), height: Math.round(r.height), charWidth: x._core._renderService.dimensions.css.cell.width }); })()`));
 	// Electron does not expose `Browser.*` window methods over CDP: emulate a larger viewport instead,
 	// which drives the same workbench grid / ResizeObserver relayout path as a real window resize.
 	const w0 = await evaluate(`window.innerWidth`), h0 = await evaluate(`window.innerHeight`);
@@ -163,41 +176,53 @@ try {
 	};
 	await setBounds({ width: w0 + 300, height: h0 + 200 });
 	await sleep(1200);
-	const resized = JSON.parse(await evaluate(`(function(){ const w = document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper'); const x = w.xterm; const tool = document.querySelector('.part.toolarea').getBoundingClientRect(); return JSON.stringify({ cols: x.cols, rows: x.rows, toolWidth: Math.round(tool.width), width: Math.round(w.getBoundingClientRect().width), charWidth: x._core._renderService.dimensions.css.cell.width }); })()`));
+	const measureTerm = () => evaluate(`(function(){ const w = document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper'); const x = w.xterm; const tool = document.querySelector('.part.toolarea').getBoundingClientRect(); return JSON.stringify({ cols: x.cols, rows: x.rows, toolWidth: Math.round(tool.width), width: Math.round(w.getBoundingClientRect().width), charWidth: x._core._renderService.dimensions.css.cell.width }); })()`);
+	let resized = JSON.parse(await measureTerm());
+	for (let i = 0; i < 3 && !(resized.cols > dims.cols); i++) { await sleep(800); resized = JSON.parse(await measureTerm()); } // settle: a group switch may still be relayouting
 	check('T-2 window resize relayouts the terminal (cols grow, still matches the container)', resized.cols > dims.cols && Math.abs(resized.cols * resized.charWidth - (resized.width - 40)) < resized.charWidth * 4, `before=${JSON.stringify(dims)} after=${JSON.stringify(resized)}`);
 	await setBounds(null);
 	await sleep(1000);
-	const restored = JSON.parse(await evaluate(`JSON.stringify({ cols: document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper').xterm.cols, toolWidth: Math.round(document.querySelector('.part.toolarea').getBoundingClientRect().width) })`));
+	let restored = JSON.parse(await evaluate(`JSON.stringify({ cols: document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper').xterm.cols, toolWidth: Math.round(document.querySelector('.part.toolarea').getBoundingClientRect().width) })`));
+	for (let i = 0; i < 3 && Math.abs(restored.cols - dims.cols) > 2; i++) { await sleep(800); restored = JSON.parse(await evaluate(`JSON.stringify({ cols: document.querySelector('.agent-terminal-page:not([style*="none"]) .terminal-wrapper').xterm.cols, toolWidth: Math.round(document.querySelector('.part.toolarea').getBoundingClientRect().width) })`)); }
 	check('T-2 resize back restores the terminal grid', Math.abs(restored.cols - dims.cols) <= 2, JSON.stringify(restored));
 	// ------------------------------------------------------------------ editor tab resize relayout (E-6)
 	await evaluate(`document.querySelector('.agent-toolarea-tab.editor').click()`);
+	await waitFor(() => evaluate(`!!document.querySelector('.part.toolarea .part.editor .editor-group-container')`), 15000); // the editor part builds lazily on first activation
+	// open a file so the group instantiates an actual monaco editor (content-follow check)
+	await key('p', 'KeyP', 80, 4); // Cmd+P quick open
+	await typeText('readme');
+	await enter();
+	await waitFor(() => evaluate(`!!document.querySelector('.part.toolarea .part.editor .monaco-editor')`), 15000);
 	await sleep(400);
 	const editorBefore = JSON.parse(await evaluate(`JSON.stringify({ w: Math.round(document.querySelector('.part.toolarea .part.editor').getBoundingClientRect().width) })`));
 	await setBounds({ width: w0 + 300, height: h0 + 200 });
 	await sleep(1000);
-	const editorAfter = JSON.parse(await evaluate(`JSON.stringify({ w: Math.round(document.querySelector('.part.toolarea .part.editor').getBoundingClientRect().width), contentW: Math.round(document.querySelector('.part.toolarea .part.editor .editor-group-container .monaco-editor').getBoundingClientRect().width) })`));
+	let editorAfter = JSON.parse(await evaluate(`JSON.stringify({ w: Math.round(document.querySelector('.part.toolarea .part.editor')?.getBoundingClientRect().width ?? -1), contentW: Math.round(document.querySelector('.part.toolarea .part.editor .editor-group-container .monaco-editor')?.getBoundingClientRect().width ?? -1) })`));
+	for (let i = 0; i < 3 && !(editorAfter.w > editorBefore.w + 100); i++) { await sleep(800); editorAfter = JSON.parse(await evaluate(`JSON.stringify({ w: Math.round(document.querySelector('.part.toolarea .part.editor')?.getBoundingClientRect().width ?? -1), contentW: Math.round(document.querySelector('.part.toolarea .part.editor .editor-group-container .monaco-editor')?.getBoundingClientRect().width ?? -1) })`)); }
 	check('E-6 embedded editor part relayouts with the window (editor content follows the part)', editorAfter.w > editorBefore.w + 100 && Math.abs(editorAfter.w - editorAfter.contentW) < 60, `before=${editorBefore.w} after=${JSON.stringify(editorAfter)}`);
 	await setBounds({ width: w0, height: h0 });
 	await sleep(800);
 	// ------------------------------------------------------------------ sash between sidebar and tool area (B-1)
-	const gridSash = JSON.parse(await evaluate(`(function(){ const sashes = Array.from(document.querySelectorAll('.monaco-workbench .monaco-grid .monaco-sash.vertical')); const s = sashes.find(e => { const r = e.getBoundingClientRect(); return r.height > 300 && r.width < 10; }); if (!s) return 'null'; const r = s.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
+	const gridSash = JSON.parse(await evaluate(`(function(){ const sashes = Array.from(document.querySelectorAll('.monaco-workbench .monaco-grid-view .monaco-sash.vertical')); const s = sashes.find(e => { if (e.classList.contains('disabled')) return false; const r = e.getBoundingClientRect(); return r.height > 300 && r.width < 10 && r.x > 50; }); if (!s) return 'null'; const r = s.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
 	if (gridSash) {
-		const sbBefore = await evaluate(`Math.round(document.querySelector('.part.sidebar').getBoundingClientRect().width)`);
+		const colWidths = () => evaluate(`JSON.stringify({ sb: Math.round(document.querySelector('.part.sidebar')?.getBoundingClientRect().width ?? -1), ta: Math.round(document.querySelector('.part.toolarea')?.getBoundingClientRect().width ?? -1) })`);
+		let before = JSON.parse(await colWidths());
+		if (before.sb < 0 || before.ta < 0) { await sleep(800); before = JSON.parse(await colWidths()); }
 		await mouse('mousePressed', gridSash.x, gridSash.y);
 		for (let i = 1; i <= 10; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gridSash.x + i * 10, y: gridSash.y, button: 'left', buttons: 1 }); await sleep(25); }
 		await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: gridSash.x + 100, y: gridSash.y, button: 'left', clickCount: 1 });
 		await sleep(400);
-		const sbAfter = await evaluate(`Math.round(document.querySelector('.part.sidebar').getBoundingClientRect().width)`);
-		const taAfter = await evaluate(`Math.round(document.querySelector('.part.toolarea').getBoundingClientRect().width)`);
-		check('B-1 dragging the column sash resizes side bar and tool area (sum stable)', sbAfter > sbBefore + 50 && Math.abs((sbAfter + taAfter) - (sbBefore + taAfter + (sbAfter - sbBefore))) < 1, `sidebar ${sbBefore}→${sbAfter}, toolArea=${taAfter}`);
+		let after = JSON.parse(await colWidths());
+		for (let i = 0; i < 3 && (after.sb < 0 || after.sb <= before.sb + 50); i++) { await sleep(500); after = JSON.parse(await colWidths()); }
+		check('B-1 dragging the column sash resizes side bar and tool area', after.sb > before.sb + 50 && after.ta < before.ta - 50, `sidebar ${before.sb}→${after.sb}, toolArea ${before.ta}→${after.ta}`);
 	} else {
 		check('B-1 column sash found', false);
 	}
 	// ------------------------------------------------------------------ close terminals (T-5 / #29)
 	const pidsBefore = (await evaluate(`0`));
-	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'Close Terminal').click()`);
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'Close Terminal').click()`);
 	await sleep(300);
-	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.textContent === 'Close Terminal').click()`);
+	await evaluate(`Array.from(document.querySelectorAll('.agent-terminal-actions .action-label')).find(a => a.getAttribute('aria-label') === 'Close Terminal').click()`);
 	await sleep(500);
 	const remaining = await evaluate(`document.querySelectorAll('.agent-terminal-page').length`);
 	check('B-5 close removes groups; empty area shows the placeholder', remaining === 0 && await evaluate(`document.querySelector('.agent-workspace-terminal').classList.contains('no-terminals')`), `pages=${remaining}`);

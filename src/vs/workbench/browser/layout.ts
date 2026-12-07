@@ -1663,6 +1663,24 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
 		this.workbenchGrid = workbenchGrid;
 		this.workbenchGrid.edgeSnapping = this.state.runtime.fullscreen;
 
+		// Agent workspace: the state keys were applied in `initLayoutState`, before this
+		// grid existed, so the always-hidden native parts never got their grid-level
+		// visibility propagated: their zero-sized views stay SplitView-visible and their
+		// boundary sashes stack on top of the live side bar <-> tool area sash, swallowing
+		// its drags. Propagate the visibility once here (the state keys / CSS classes
+		// remain the source of truth; the parts' DOM stays alive for keep-alive).
+		if (this.isAgentWorkspace) {
+			this.workbenchGrid.setViewVisible(this.activityBarPartView, false);
+			this.workbenchGrid.setViewVisible(this.editorPartView, false);
+			this.workbenchGrid.setViewVisible(this.panelPartView, false);
+			this.workbenchGrid.setViewVisible(this.auxiliaryBarPartView, false);
+			this.workbenchGrid.setViewVisible(this.statusBarPartView, false);
+			this.workbenchGrid.setViewVisible(this.sideBarPartView, !this.stateModel.getRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN));
+			if (this.toolAreaPartView) {
+				this.workbenchGrid.setViewVisible(this.toolAreaPartView, !this.stateModel.getRuntimeValue(LayoutStateKeys.TOOLAREA_HIDDEN));
+			}
+		}
+
 		for (const part of [titleBar, editorPart, activityBar, panelPart, sideBar, statusBar, auxiliaryBarPart, bannerPart, toolAreaPart]) {
 			if (!part) {
 				continue;
